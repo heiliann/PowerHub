@@ -1,0 +1,16 @@
+fastapi>=0.115,<1
+uvicorn[standard]
+sqlmodel
+email-validator
+pyjwt
+pwdlib[argon2,bcrypt]
+alembic
+psycopg[binary]
+redis
+pika
+paho-mqtt>=2
+httpx
+pytest
+ruff
+psutil
+pyyaml

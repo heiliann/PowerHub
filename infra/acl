@@ -1,0 +1,4 @@
+user simulator
+topic write powerhub/devices/+/telemetry
+user collector
+topic read powerhub/devices/+/telemetry

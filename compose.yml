@@ -1,0 +1,99 @@
+name: powerhub
+x-env: &env
+  DATABASE_URL: postgresql+psycopg://postgres:${POSTGRES_PASSWORD:?run make setup}@db/postgres
+  REDIS_URL: redis://redis:6379
+  TRANSPORT: mqtt
+  SEED: ${SEED:-42}
+x-app: &app
+  build: .
+  restart: unless-stopped
+  environment: *env
+  depends_on:
+    init: {condition: service_completed_successfully}
+    mosquitto: {condition: service_started}
+    rabbit: {condition: service_healthy}
+services:
+  db:
+    image: postgres:18
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes: ["pg:/var/lib/postgresql"]
+    healthcheck:
+      test: ["CMD","pg_isready","-U","postgres"]
+      interval: 3s
+      retries: 20
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD","redis-cli","ping"]
+      interval: 5s
+  rabbit:
+    image: rabbitmq:4
+    hostname: rabbit
+    environment:
+      RABBITMQ_DEFAULT_USER: hub
+      RABBITMQ_DEFAULT_PASS: ${MQ_PASSWORD:?}
+    volumes: ["mq:/var/lib/rabbitmq"]
+    healthcheck:
+      test: ["CMD","rabbitmq-diagnostics","-q","ping"]
+      interval: 5s
+      retries: 24
+  mosquitto:
+    image: eclipse-mosquitto:2
+    user: root
+    environment:
+      MQTT_PASSWORD: ${MQTT_PASSWORD:?}
+    volumes: ["./infra:/mosquitto/config:ro","mqtt:/mosquitto/data"]
+    entrypoint: ["sh","/mosquitto/config/mqtt.sh"]
+    restart: unless-stopped
+  init:
+    build: .
+    command: alembic upgrade head
+    environment: *env
+    depends_on:
+      db: {condition: service_healthy}
+  simulator:
+    <<: *app
+    command: python -m backend.process simulator
+    environment:
+      <<: *env
+      MQTT_PASSWORD: ${MQTT_PASSWORD}
+  collector:
+    <<: *app
+    command: python -m backend.process collector
+    environment:
+      <<: *env
+      MQTT_PASSWORD: ${MQTT_PASSWORD}
+      MQ_PASSWORD: ${MQ_PASSWORD}
+  worker:
+    <<: *app
+    command: python -m backend.process worker
+    environment:
+      <<: *env
+      MQ_PASSWORD: ${MQ_PASSWORD}
+  backend:
+    <<: *app
+    environment:
+      <<: *env
+      SECRET_KEY: ${SECRET_KEY:?}
+      DEMO_PASSWORD: ${DEMO_PASSWORD:?}
+      AI_KEY: ${AI_KEY:-}
+      AI_ENABLED: ${AI_ENABLED:-0}
+      AI_MODEL: ${AI_MODEL:-}
+      AI_BASE: ${AI_BASE:-https://api.openai.com/v1}
+    ports: ["127.0.0.1:${BACKEND_PORT:-8000}:8000"]
+    healthcheck:
+      test: ["CMD","python","-c","import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 5s
+      retries: 20
+  frontend:
+    build: frontend
+    ports: ["127.0.0.1:${FRONTEND_PORT:-5173}:5173"]
+    environment:
+      API_TARGET: http://backend:8000
+    depends_on:
+      backend: {condition: service_healthy}
+volumes:
+  pg:
+  mq:
+  mqtt:
